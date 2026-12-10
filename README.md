@@ -69,6 +69,11 @@ package these are the result files its tests write themselves.
 A failing test does not stop the build; whoever runs the build reads the
 results and decides. With `nocheck` in `DEB_BUILD_OPTIONS` no tests run.
 
+When the package's libraries are scanned for what they need
+(`dh_shlibdeps`), every directory the package installs a shared library
+into is searched, so libraries of one package find each other wherever
+they are.
+
 A name in `<conflict>` or `<replace>` that has no rosdep rule is taken to be
 a ROS package of the distribution, as bloom takes it: a package that took
 over from one that is no longer released names it, and nothing else does.

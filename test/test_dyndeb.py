@@ -3,6 +3,7 @@
 
 import datetime
 import os
+import subprocess
 
 from dyndeb import dh_rosdep
 from dyndeb import manifest
@@ -188,6 +189,29 @@ def test_cmake_arguments_for_a_python_package_are_refused(tmp_path):
         rendered(tmp_path, cmake_args=['-DA=B'])
 
 
+@pytest.mark.parametrize('build_type', ['ament_python', 'ament_cmake', 'cmake'])
+def test_the_scan_for_libraries_looks_wherever_the_package_has_one(tmp_path, build_type):
+    rules = rendered(tmp_path, build_type=build_type)['rules']
+    scan = [line for line in rules.splitlines() if '-l$(CURDIR)/debian/' in line]
+    assert len(scan) == 1 and scan[0].endswith('$(ROS_OWN_LIBRARY_DIRS)')
+    assert ('ROS_OWN_LIBRARY_DIRS = $(shell find "$(CURDIR)/debian/ros-rolling-my-tool/opt/ros/rolling" \\\n'
+            "\t\\( -name '*.so' -o -name '*.so.*' \\) -printf ':%h\\n' 2>/dev/null | sort -u | tr -d '\\n')\n") in rules
+
+
+def test_the_directories_with_libraries_are_found_when_the_rules_run(tmp_path):
+    rules = rendered(tmp_path, build_type='ament_cmake')['rules']
+    root = tmp_path / 'debian' / 'ros-rolling-my-tool' / 'opt' / 'ros' / 'rolling'
+    for path in ('lib/liba.so.1', 'opt/my_tool/lib/OGRE/Plugin_B.so.1.12', 'opt/my_tool/lib/OGRE/Plugin_C.so',
+                 'share/my_tool/notes.sorted'):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text('')
+    start = rules.index('ROS_OWN_LIBRARY_DIRS = ')
+    definition = rules[start:rules.index('\n\n', start)]
+    (tmp_path / 'Makefile').write_text(definition + '\nshow:\n\t@echo "$(ROS_OWN_LIBRARY_DIRS)"\n')
+    shown = subprocess.run(['make', '-s', '-C', str(tmp_path), 'show'], capture_output=True, text=True, check=True)
+    assert shown.stdout.strip() == ':%s/lib:%s/opt/my_tool/lib/OGRE' % (root, root)
+
+
 def test_default_homepage(tmp_path):
     assert field(rendered(tmp_path)['control'], 'Homepage') == 'https://index.ros.org/p/my_tool/#rolling'
 
@@ -266,7 +290,7 @@ def test_rules_for_ament_cmake(tmp_path):
     assert 'ctest --output-on-failure \\\n' in rules
     assert '$(BUILD_DIR)/test_results' in rules
     assert 'BUILD_DIR = $(CURDIR)/../.obj-ros-rolling-my-tool-$(DEB_HOST_GNU_TYPE)\n' in rules
-    assert '/opt/ros/rolling/opt/my_tool/lib/\n' in rules
+    assert '/opt/ros/rolling/opt/my_tool/lib/$(ROS_OWN_LIBRARY_DIRS)\n' in rules
     assert 'execute_before_dh_gencontrol:\n\tdh_rosdep\n' in rules
     assert '@' not in rules.replace('$@', '')
     control = files['control']
@@ -282,7 +306,7 @@ def test_rules_for_cmake(tmp_path):
     assert 'AMENT_PREFIX_PATH' not in rules
     assert 'ctest --output-on-failure --output-junit "$(ROS_TEST_RESULTS_DIR)/ctest.xml" \\\n' in rules
     assert '$(BUILD_DIR)/test_results' not in rules
-    assert '/opt/ros/rolling/lib/${DEB_HOST_MULTIARCH}\n' in rules
+    assert '/opt/ros/rolling/lib/${DEB_HOST_MULTIARCH}$(ROS_OWN_LIBRARY_DIRS)\n' in rules
     assert '@' not in rules.replace('$@', '')
 
 

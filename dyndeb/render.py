@@ -212,6 +212,14 @@ export ROS_PYTHON_VERSION=3
 
 DEB_HOST_GNU_TYPE ?= $(shell dpkg-architecture -qDEB_HOST_GNU_TYPE)
 
+# Every directory the package installs a shared library into, each with a
+# colon before it, read when the libraries are scanned for what they
+# need. A library of the package that needs another one of the package
+# then finds it wherever it is, such as among plugins in a directory of
+# their own.
+ROS_OWN_LIBRARY_DIRS = $(shell find "$(CURDIR)/debian/@PACKAGE@@PREFIX@" \\
+\t\\( -name '*.so' -o -name '*.so.*' \\) -printf ':%h\\n' 2>/dev/null | sort -u | tr -d '\\n')
+
 # Where the tests leave their results, as JUnit XML files.
 ROS_TEST_RESULTS_DIR ?= $(CURDIR)/.ros_test_results
 
@@ -260,7 +268,7 @@ override_dh_auto_install:
 \t$(ROS_SETUP) && dh_auto_install
 
 override_dh_shlibdeps:
-\t$(ROS_SETUP) && dh_shlibdeps -l$(CURDIR)/debian/@PACKAGE@@PREFIX@/lib/
+\t$(ROS_SETUP) && dh_shlibdeps -l$(CURDIR)/debian/@PACKAGE@@PREFIX@/lib/$(ROS_OWN_LIBRARY_DIRS)
 
 execute_before_dh_gencontrol:
 \tdh_rosdep
@@ -328,7 +336,8 @@ override_dh_auto_install:
 \t$(ROS_SETUP) && dh_auto_install
 
 override_dh_shlibdeps:
-\t$(ROS_SETUP) && dh_shlibdeps -l$(CURDIR)/debian/@PACKAGE@@PREFIX@/lib/:$(CURDIR)/debian/@PACKAGE@@PREFIX@/@EXTRA_LIB@
+\t$(ROS_SETUP) && dh_shlibdeps \\
+\t\t-l$(CURDIR)/debian/@PACKAGE@@PREFIX@/lib/:$(CURDIR)/debian/@PACKAGE@@PREFIX@/@EXTRA_LIB@$(ROS_OWN_LIBRARY_DIRS)
 
 execute_before_dh_gencontrol:
 \tdh_rosdep
