@@ -145,6 +145,16 @@ def test_control(tmp_path):
     assert 'Description: A tool for tests.\n It does nothing at all.\n' in control
 
 
+def test_a_replaced_package_without_a_rule_is_a_ros_package(tmp_path):
+    files = rendered(tmp_path, extra='''
+        <conflict>gone_pkg</conflict>
+        <replace>gone_pkg</replace>
+        <replace version_lt="2.0">other_pkg</replace>''')
+    control = files['control']
+    assert field(control, 'Conflicts') == 'ros-rolling-gone-pkg'
+    assert field(control, 'Replaces') == 'ros-rolling-gone-pkg, ros-rolling-other-pkg (<< 2.0)'
+
+
 def test_default_homepage(tmp_path):
     assert field(rendered(tmp_path)['control'], 'Homepage') == 'https://index.ros.org/p/my_tool/#rolling'
 

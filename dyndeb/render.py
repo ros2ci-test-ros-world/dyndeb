@@ -110,6 +110,23 @@ def _homepage(package, rosdistro):
     return 'https://index.ros.org/p/%s/#%s' % (package.name, rosdistro)
 
 
+def _or_ros_package(resolver, rosdistro):
+    """
+    A resolver for what a package conflicts with or replaces.
+
+    Such a name need not have a rosdep rule: a package that took over
+    from one that is no longer released names it, and nothing else does.
+    As bloom does, a name without a rule is taken to be a ROS package of
+    this distribution.
+    """
+    def resolve(key):
+        try:
+            return resolver(key)
+        except LookupError:
+            return [manifest.debian_name(key, rosdistro)]
+    return resolve
+
+
 def _control(package, name, rosdistro, resolver, build_type):
     build = manifest.relations(manifest.build_dependencies(package), resolver)
     # Left out of a build that is told not to run tests, by the nocheck
@@ -143,7 +160,7 @@ def _control(package, name, rosdistro, resolver, build_type):
     ]
     for field, dependencies in (('Conflicts', manifest.conflicts(package)),
                                 ('Replaces', manifest.replaces(package))):
-        entries = manifest.relations(dependencies, resolver)
+        entries = manifest.relations(dependencies, _or_ros_package(resolver, rosdistro))
         if entries:
             lines.append('%s: %s' % (field, ', '.join(entries)))
     lines.append('Description: ' + _description(package.description))
