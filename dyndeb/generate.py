@@ -35,6 +35,9 @@ def main(argv=None):
     parser.add_argument('--compiler-flag', action='append', default=[], metavar='FLAG',
                         help='a flag to give the C and C++ compilers after the '
                              "platform's own; may be given more than once")
+    parser.add_argument('--run-with-one-of', action='append', default=[], metavar='GROUP=MEMBER',
+                        help='where the package runs, one member of this group it depends on is '
+                             'enough, and this member is preferred; may be given more than once')
     parser.add_argument('--force', action='store_true',
                         help='replace a debian directory that is already there')
     arguments = parser.parse_args(argv)
@@ -48,16 +51,19 @@ def main(argv=None):
         return EXIT_ERROR
 
     try:
-        from .resolve import Resolver
+        from .resolve import Resolver, released_packages
         resolver = Resolver(arguments.rosdistro)
-        package = manifest.load(package_dir, arguments.rosdistro)
+        package = manifest.load(package_dir, arguments.rosdistro,
+                                released=lambda: released_packages(arguments.rosdistro))
+        one_of = manifest.one_of_groups(arguments.run_with_one_of)
         files = render.render(package, package_dir, arguments.rosdistro, resolver.os_version,
                               arguments.revision, resolver,
-                              cmake_args=arguments.cmake_arg, compiler_flags=arguments.compiler_flag)
+                              cmake_args=arguments.cmake_arg, compiler_flags=arguments.compiler_flag,
+                              run_with_one_of=one_of)
         # The install-time dependencies are written during the build, by
         # dh_rosdep. They are resolved here as well, and thrown away, so
         # that a key with no package is found before the build is run.
-        manifest.relations(manifest.run_dependencies(package), resolver)
+        manifest.relations(manifest.run_dependencies(package, one_of), resolver)
     except manifest.UnresolvedKeys as e:
         print('error: these rosdep keys do not resolve to a package:', file=sys.stderr)
         for key, reason in e.problems:

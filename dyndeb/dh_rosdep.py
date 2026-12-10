@@ -12,7 +12,9 @@ to it as ``${ros:Depends}``.
 
 The dependencies are therefore decided when the package is built, from
 the rosdep rules the build was given, and not when the source package was
-made.
+made. The rules may say, in ``DYNDEB_RUN_WITH_ONE_OF``, that one member
+of a group the package depends on is enough: the package then depends on
+any one of the group's members, the preferred one first.
 """
 
 import os
@@ -20,6 +22,7 @@ import re
 import sys
 
 from . import manifest
+from .render import ONE_OF_VARIABLE
 
 VARIABLE = 'ros:Depends'
 
@@ -53,10 +56,11 @@ def main(argv=None):
         print('dh_rosdep: ROS_DISTRO is not set', file=sys.stderr)
         return 1
     try:
-        from .resolve import Resolver
+        from .resolve import Resolver, released_packages
         name = binary_package(os.path.join('debian', 'control'))
-        package = manifest.load('.', rosdistro)
-        depends = manifest.relations(manifest.run_dependencies(package), Resolver(rosdistro))
+        package = manifest.load('.', rosdistro, released=lambda: released_packages(rosdistro))
+        one_of = manifest.one_of_groups(os.environ.get(ONE_OF_VARIABLE, '').split())
+        depends = manifest.relations(manifest.run_dependencies(package, one_of), Resolver(rosdistro))
     except manifest.UnresolvedKeys as e:
         print('dh_rosdep: these rosdep keys do not resolve to a package:', file=sys.stderr)
         for key, reason in e.problems:

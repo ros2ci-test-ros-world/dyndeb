@@ -82,8 +82,18 @@ over from one that is no longer released names it, and nothing else does.
 
 - **Build types.** `ament_python`, `ament_cmake` and `cmake`.
 - **One binary package** per source package.
-- **Not done:** group dependencies, the extra type-support build dependencies
-  bloom gives interface packages, and rosdep keys to skip.
+- **Groups.** A `<group_depend>` becomes a dependency, to build with and to
+  run with, on every package of the distribution that says it is a member
+  of the group, as bloom's RPM macros have it. The members are read from the
+  distribution's cache in the rosdistro `ROSDISTRO_INDEX_URL` names, and only
+  for a package that depends on a group. `DISABLE_GROUPS_WORKAROUND` is 1 when
+  conditions are decided, so the dependencies a manifest lists for tools that
+  cannot resolve a group are left out.
+  `--run-with-one-of GROUP=MEMBER` says that where the package runs, one
+  member of that group is enough: the package then depends on any one of the
+  group's members, the named one first, and is still built with all of them.
+- **Not done:** the extra type-support build dependencies bloom gives
+  interface packages, and rosdep keys to skip.
 - **The tooling is not itself a package.** A source package built from the
   generated files needs `dh_rosdep` on the build machine, and its
   `Build-Depends` does not say so yet.

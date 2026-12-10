@@ -5,6 +5,7 @@ import datetime
 import os
 import subprocess
 
+from catkin_pkg.package import parse_package_string
 from dyndeb import dh_rosdep
 from dyndeb import manifest
 from dyndeb import render
@@ -41,18 +42,42 @@ def resolver(key):
     return RULES[key]
 
 
-def make_package(tmp_path, extra='', build_type='ament_python', name=None):
+def make_package(tmp_path, extra='', build_type='ament_python', name=None, released=None):
     text = PACKAGE_XML % {'extra': extra, 'build_type': build_type}
     if name:
         text = text.replace('my_tool', name)
     (tmp_path / 'package.xml').write_text(text)
-    return manifest.load(str(tmp_path), 'rolling')
+    return manifest.load(str(tmp_path), 'rolling', released=released)
 
 
-def rendered(tmp_path, cmake_args=(), compiler_flags=(), **kwargs):
+def released(*packages):
+    """
+    The packages of a distribution, as they are read from its cache:
+    (name, memberships), a membership being a group's name or a tuple of
+    the name and a condition.
+    """
+    def read():
+        parsed = []
+        for name, memberships in packages:
+            groups = ''.join(
+                '<member_of_group%s>%s</member_of_group>' % (
+                    (' condition="%s"' % group[1], group[0]) if isinstance(group, tuple) else ('', group))
+                for group in memberships)
+            package = parse_package_string(
+                '<?xml version="1.0"?><package format="3"><name>%s</name><version>1.0.0</version>'
+                '<description>d</description><maintainer email="n@example.invalid">n</maintainer>'
+                '<license>none</license>%s</package>' % (name, groups))
+            for membership in package.member_of_groups:
+                membership.evaluate_condition(manifest.conditions('rolling'))
+            parsed.append(package)
+        return parsed
+    return read
+
+
+def rendered(tmp_path, cmake_args=(), compiler_flags=(), run_with_one_of=None, **kwargs):
     package = make_package(tmp_path, **kwargs)
     return render.render(package, str(tmp_path), 'rolling', 'resolute', 1, resolver, now=NOW,
-                         cmake_args=cmake_args, compiler_flags=compiler_flags)
+                         cmake_args=cmake_args, compiler_flags=compiler_flags, run_with_one_of=run_with_one_of)
 
 
 def field(control, name):
@@ -210,6 +235,101 @@ def test_the_directories_with_libraries_are_found_when_the_rules_run(tmp_path):
     (tmp_path / 'Makefile').write_text(definition + '\nshow:\n\t@echo "$(ROS_OWN_LIBRARY_DIRS)"\n')
     shown = subprocess.run(['make', '-s', '-C', str(tmp_path), 'show'], capture_output=True, text=True, check=True)
     assert shown.stdout.strip() == ':%s/lib:%s/opt/my_tool/lib/OGRE' % (root, root)
+
+
+GROUP = '''
+    <build_depend condition="$DISABLE_GROUPS_WORKAROUND != 1">listed_for_old_tools</build_depend>
+    <group_depend>some_implementations</group_depend>'''
+
+
+def test_a_group_is_every_member_the_distribution_has(tmp_path, monkeypatch):
+    for name in ('impl_a', 'impl_b'):
+        monkeypatch.setitem(RULES, name, ['ros-rolling-' + name.replace('_', '-')])
+    package = make_package(tmp_path, extra=GROUP, released=released(
+        ('impl_b', ['some_implementations']),
+        ('impl_a', ['other_group', 'some_implementations']),
+        ('my_tool', ['some_implementations']),
+        ('not_for_ros_2', [('some_implementations', '$ROS_VERSION == 1')]),
+        ('unrelated', ['other_group'])))
+    # To build with and to run with, and not the package itself. What the
+    # manifest lists for tools that cannot resolve a group is left out.
+    expected = ['ros-rolling-impl-a', 'ros-rolling-impl-b', 'ros-rolling-ros-workspace']
+    assert manifest.relations(manifest.build_dependencies(package), resolver) == expected
+    assert manifest.relations(manifest.run_dependencies(package), resolver) == expected
+
+
+IMPLEMENTATIONS = released(
+    ('impl_c', ['some_implementations']), ('impl_a', ['some_implementations']),
+    ('impl_b', ['some_implementations']), ('my_tool', ['some_implementations']))
+
+
+@pytest.fixture
+def implementations(monkeypatch):
+    for name in ('impl_a', 'impl_b', 'impl_c'):
+        monkeypatch.setitem(RULES, name, ['ros-rolling-' + name.replace('_', '-')])
+
+
+def test_one_member_of_a_group_can_be_enough_to_run_with(tmp_path, implementations):
+    package = make_package(tmp_path, extra=GROUP, released=IMPLEMENTATIONS)
+    one_of = manifest.one_of_groups(['some_implementations=impl_b'])
+    # Any one will do, the preferred one first. It is still built with all.
+    assert manifest.relations(manifest.run_dependencies(package, one_of), resolver) == [
+        'ros-rolling-impl-b | ros-rolling-impl-a | ros-rolling-impl-c', 'ros-rolling-ros-workspace']
+    assert manifest.relations(manifest.build_dependencies(package), resolver) == [
+        'ros-rolling-impl-a', 'ros-rolling-impl-b', 'ros-rolling-impl-c', 'ros-rolling-ros-workspace']
+    # A preferred member that the distribution does not have is no one's
+    # first choice.
+    absent = manifest.one_of_groups(['some_implementations=impl_z'])
+    assert manifest.relations(manifest.run_dependencies(package, absent), resolver) == [
+        'ros-rolling-impl-a | ros-rolling-impl-b | ros-rolling-impl-c', 'ros-rolling-ros-workspace']
+
+
+def test_one_member_of_a_group_with_no_members_is_no_dependency(tmp_path):
+    package = make_package(tmp_path, extra=GROUP, released=released(('my_tool', ['some_implementations'])))
+    one_of = manifest.one_of_groups(['some_implementations=impl_b'])
+    assert manifest.relations(manifest.run_dependencies(package, one_of), resolver) == ['ros-rolling-ros-workspace']
+
+
+def test_the_rules_tell_dh_rosdep_which_groups_need_one_member(tmp_path, implementations, monkeypatch):
+    files = rendered(tmp_path, extra=GROUP, released=IMPLEMENTATIONS, build_type='ament_cmake',
+                     run_with_one_of={'some_implementations': 'impl_b'})
+    assert 'export DYNDEB_RUN_WITH_ONE_OF=some_implementations=impl_b\n' in files['rules']
+    assert 'DYNDEB_RUN_WITH_ONE_OF' not in rendered(tmp_path, extra=GROUP, released=IMPLEMENTATIONS)['rules']
+    # What dh_rosdep then reads back is what was said.
+    assert manifest.one_of_groups('some_implementations=impl_b other=x_y'.split()) == {
+        'some_implementations': 'impl_b', 'other': 'x_y'}
+
+
+@pytest.mark.parametrize('setting', ['some_implementations', '=impl_b', 'a b=c', 'group=$(id)', 'group='])
+def test_a_one_of_setting_that_is_not_group_and_member_is_refused(setting):
+    with pytest.raises(manifest.PackagingError):
+        manifest.one_of_groups([setting])
+
+
+def test_one_member_of_a_group_the_package_does_not_depend_on_is_refused(tmp_path, implementations):
+    with pytest.raises(manifest.PackagingError, match='other_group'):
+        rendered(tmp_path, extra=GROUP, released=IMPLEMENTATIONS, run_with_one_of={'other_group': 'impl_a'})
+
+
+def test_a_group_with_no_members_adds_nothing(tmp_path):
+    package = make_package(tmp_path, extra=GROUP, released=released(('unrelated', ['other_group'])))
+    assert manifest.relations(manifest.build_dependencies(package), resolver) == ['ros-rolling-ros-workspace']
+
+
+def test_a_group_cannot_be_resolved_without_the_distribution(tmp_path):
+    with pytest.raises(manifest.PackagingError, match='some_implementations'):
+        make_package(tmp_path, extra=GROUP)
+
+    def unreadable():
+        raise OSError('no such rosdistro')
+    with pytest.raises(manifest.PackagingError, match='no such rosdistro'):
+        make_package(tmp_path, extra=GROUP, released=unreadable)
+
+
+def test_the_distribution_is_not_read_for_a_package_without_a_group(tmp_path):
+    def never():
+        raise AssertionError('read the distribution')
+    make_package(tmp_path, released=never)
 
 
 def test_default_homepage(tmp_path):

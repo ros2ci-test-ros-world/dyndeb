@@ -4,6 +4,34 @@
 """rosdep keys to Debian package names, through rosdep's own rules."""
 
 
+def released_packages(rosdistro):
+    """
+    The packages of a ROS distribution, for finding the members of a
+    group: each as catkin_pkg parses its manifest, with the conditions on
+    its group memberships decided.
+
+    They are read from the distribution's cache in the rosdistro that
+    ``ROSDISTRO_INDEX_URL`` names, as bloom's RPM macros read them.
+    """
+    from catkin_pkg.package import parse_package_string
+    from rosdistro import get_cached_distribution, get_index, get_index_url
+
+    from . import manifest
+
+    distribution = get_cached_distribution(get_index(get_index_url()), rosdistro)
+    context = manifest.conditions(rosdistro)
+    packages = []
+    for name in distribution.release_packages.keys():
+        xml = distribution.get_release_package_xml(name)
+        if not xml:
+            continue
+        package = parse_package_string(xml)
+        for membership in package.member_of_groups:
+            membership.evaluate_condition(context)
+        packages.append(package)
+    return packages
+
+
 class Resolver:
     """
     Answers which Debian packages provide a rosdep key.

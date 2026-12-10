@@ -38,8 +38,13 @@ STANDARDS_VERSION = '4.7.0'
 _PLAIN_OPTION = re.compile(r'^-[A-Za-z0-9_][A-Za-z0-9_.:=+/,@-]*$')
 
 
+# How the rules tell dh_rosdep which groups need only one member where
+# the package runs: words of the form group=member.
+ONE_OF_VARIABLE = 'DYNDEB_RUN_WITH_ONE_OF'
+
+
 def render(package, package_dir, rosdistro, os_version, revision, resolver, now=None,
-           cmake_args=(), compiler_flags=()):
+           cmake_args=(), compiler_flags=(), run_with_one_of=None):
     """
     Return the files of the debian directory, as a dict of path to text.
 
@@ -50,7 +55,10 @@ def render(package, package_dir, rosdistro, os_version, revision, resolver, now=
 
     ``cmake_args`` are given to CMake after the arguments every package
     gets, so they win over those. ``compiler_flags`` are given to the C
-    and C++ compilers after the platform's own flags.
+    and C++ compilers after the platform's own flags. ``run_with_one_of``
+    names groups of which one member is enough where the package runs,
+    each with the member that is preferred; dh_rosdep is told through the
+    rules.
     """
     for option in tuple(cmake_args) + tuple(compiler_flags):
         if not _PLAIN_OPTION.match(option):
@@ -81,6 +89,15 @@ def render(package, package_dir, rosdistro, os_version, revision, resolver, now=
         rules = _rules_ament_python(package, prefix, rosdistro, package_dir)
     else:
         rules = _rules_cmake(package, prefix, rosdistro, build_type, cmake_args)
+    if run_with_one_of:
+        # Checked here, so that what is wrong is found before the build.
+        manifest.run_dependencies(package, run_with_one_of)
+        ours = 'export ROS_PYTHON_VERSION=3\n'
+        if rules.count(ours) != 1:
+            raise manifest.PackagingError('the rules have no place for what dh_rosdep is told')
+        rules = rules.replace(ours, ours + '# The groups of which one member is enough where the package runs.\n'
+                              + 'export %s=%s\n' % (ONE_OF_VARIABLE, ' '.join(
+                                  '%s=%s' % item for item in sorted(run_with_one_of.items()))))
     if compiler_flags:
         flags = ' '.join(compiler_flags)
         ours = 'export DEB_CXXFLAGS_MAINT_APPEND=-DNDEBUG\n'
