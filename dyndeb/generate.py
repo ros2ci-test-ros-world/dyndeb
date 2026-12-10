@@ -29,6 +29,12 @@ def main(argv=None):
                         help='the ROS distribution; default: $ROS_DISTRO')
     parser.add_argument('--revision', default='1',
                         help='which build of this version this is; default: 1')
+    parser.add_argument('--cmake-arg', action='append', default=[], metavar='ARGUMENT',
+                        help='an argument to give CMake after the ones every package gets, '
+                             'such as -DSECURITY=ON; may be given more than once')
+    parser.add_argument('--compiler-flag', action='append', default=[], metavar='FLAG',
+                        help='a flag to give the C and C++ compilers after the '
+                             "platform's own; may be given more than once")
     parser.add_argument('--force', action='store_true',
                         help='replace a debian directory that is already there')
     arguments = parser.parse_args(argv)
@@ -46,7 +52,8 @@ def main(argv=None):
         resolver = Resolver(arguments.rosdistro)
         package = manifest.load(package_dir, arguments.rosdistro)
         files = render.render(package, package_dir, arguments.rosdistro, resolver.os_version,
-                              arguments.revision, resolver)
+                              arguments.revision, resolver,
+                              cmake_args=arguments.cmake_arg, compiler_flags=arguments.compiler_flag)
         # The install-time dependencies are written during the build, by
         # dh_rosdep. They are resolved here as well, and thrown away, so
         # that a key with no package is found before the build is run.

@@ -44,6 +44,16 @@ apt-get build-dep -y ./
 dpkg-buildpackage -us -uc
 ```
 
+`--cmake-arg` gives CMake one more argument, after the ones every package
+gets and after the ones debhelper adds, so it wins over both.
+`--compiler-flag` gives the C and C++ compilers one more flag, after the
+platform's own. Each may be given more than once, and each is one word that
+starts with a dash:
+
+```
+dyndeb-generate --rosdistro rolling --cmake-arg=-DSECURITY=ON .
+```
+
 ## What is generated
 
 The result follows bloom's templates, so that a package is laid out like the
@@ -58,6 +68,10 @@ default `.ros_test_results` in the source tree). For an `ament_cmake`
 package these are the result files its tests write themselves.
 A failing test does not stop the build; whoever runs the build reads the
 results and decides. With `nocheck` in `DEB_BUILD_OPTIONS` no tests run.
+
+A name in `<conflict>` or `<replace>` that has no rosdep rule is taken to be
+a ROS package of the distribution, as bloom takes it: a package that took
+over from one that is no longer released names it, and nothing else does.
 
 ## Limits
 

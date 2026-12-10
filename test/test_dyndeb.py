@@ -48,9 +48,10 @@ def make_package(tmp_path, extra='', build_type='ament_python', name=None):
     return manifest.load(str(tmp_path), 'rolling')
 
 
-def rendered(tmp_path, **kwargs):
+def rendered(tmp_path, cmake_args=(), compiler_flags=(), **kwargs):
     package = make_package(tmp_path, **kwargs)
-    return render.render(package, str(tmp_path), 'rolling', 'resolute', 1, resolver, now=NOW)
+    return render.render(package, str(tmp_path), 'rolling', 'resolute', 1, resolver, now=NOW,
+                         cmake_args=cmake_args, compiler_flags=compiler_flags)
 
 
 def field(control, name):
@@ -153,6 +154,38 @@ def test_a_replaced_package_without_a_rule_is_a_ros_package(tmp_path):
     control = files['control']
     assert field(control, 'Conflicts') == 'ros-rolling-gone-pkg'
     assert field(control, 'Replaces') == 'ros-rolling-gone-pkg, ros-rolling-other-pkg (<< 2.0)'
+
+
+def test_declared_cmake_arguments_come_last(tmp_path):
+    rules = rendered(tmp_path, build_type='ament_cmake',
+                     cmake_args=['-DSECURITY=ON', '-DFETCHCONTENT_FULLY_DISCONNECTED=OFF'])['rules']
+    assert ('\t\t$(BUILD_TESTING_ARG) \\\n\t\t-DSECURITY=ON \\\n'
+            '\t\t-DFETCHCONTENT_FULLY_DISCONNECTED=OFF\n\n') in rules
+    plain = rendered(tmp_path, build_type='cmake')['rules']
+    assert '@CMAKE_ARGS@' not in plain and '\t\t$(BUILD_TESTING_ARG)\n\n' in plain
+
+
+def test_declared_compiler_flags_follow_the_platforms_own(tmp_path):
+    rules = rendered(tmp_path, build_type='ament_cmake', compiler_flags=['-Wp,-U_FORTIFY_SOURCE'])['rules']
+    assert 'export DEB_CXXFLAGS_MAINT_APPEND=-DNDEBUG -Wp,-U_FORTIFY_SOURCE\n' in rules
+    assert 'export DEB_CFLAGS_MAINT_APPEND=-Wp,-U_FORTIFY_SOURCE\n' in rules
+    assert 'DEB_CFLAGS_MAINT_APPEND' not in rendered(tmp_path, build_type='ament_cmake')['rules']
+    python = rendered(tmp_path, compiler_flags=['-O1'])['rules']
+    assert 'export DEB_CFLAGS_MAINT_APPEND=-O1\n' in python
+
+
+@pytest.mark.parametrize('option', [
+    'SECURITY=ON', '-DA=$(shell id)', '-DA=B C', '-DA="B"', '-DA=B;id', '-DA=%{x}', '--', '-', ''])
+def test_an_option_that_is_more_than_a_word_is_refused(tmp_path, option):
+    with pytest.raises(manifest.PackagingError):
+        rendered(tmp_path, build_type='ament_cmake', cmake_args=[option])
+    with pytest.raises(manifest.PackagingError):
+        rendered(tmp_path, build_type='ament_cmake', compiler_flags=[option])
+
+
+def test_cmake_arguments_for_a_python_package_are_refused(tmp_path):
+    with pytest.raises(manifest.PackagingError):
+        rendered(tmp_path, cmake_args=['-DA=B'])
 
 
 def test_default_homepage(tmp_path):

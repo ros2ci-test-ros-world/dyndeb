@@ -32,7 +32,14 @@ DEBHELPER_COMPAT = 13
 STANDARDS_VERSION = '4.7.0'
 
 
-def render(package, package_dir, rosdistro, os_version, revision, resolver, now=None):
+# What an argument for CMake or a flag for the compilers may be made of.
+# Both are written into debian/rules, which is a makefile that runs a
+# shell: nothing that either would read as more than a word is let in.
+_PLAIN_OPTION = re.compile(r'^-[A-Za-z0-9_][A-Za-z0-9_.:=+/,@-]*$')
+
+
+def render(package, package_dir, rosdistro, os_version, revision, resolver, now=None,
+           cmake_args=(), compiler_flags=()):
     """
     Return the files of the debian directory, as a dict of path to text.
 
@@ -40,7 +47,16 @@ def render(package, package_dir, rosdistro, os_version, revision, resolver, now=
     ``revision`` counts the builds of this version. ``resolver`` resolves
     rosdep keys; see ``manifest.relations``. ``now`` dates a changelog
     entry that the package's own changelog has no date for.
+
+    ``cmake_args`` are given to CMake after the arguments every package
+    gets, so they win over those. ``compiler_flags`` are given to the C
+    and C++ compilers after the platform's own flags.
     """
+    for option in tuple(cmake_args) + tuple(compiler_flags):
+        if not _PLAIN_OPTION.match(option):
+            raise manifest.PackagingError(
+                '%r cannot be passed on: an option starts with a dash and is made of '
+                'letters, digits and _ . : = + / , @ -' % (option,))
     build_type = package.get_build_type()
     if build_type not in manifest.SUPPORTED_BUILD_TYPES:
         raise manifest.PackagingError(
@@ -59,9 +75,18 @@ def render(package, package_dir, rosdistro, os_version, revision, resolver, now=
     now = now or datetime.datetime.now(datetime.timezone.utc)
 
     if build_type == 'ament_python':
+        if cmake_args:
+            raise manifest.PackagingError(
+                'arguments for CMake were given, and the package is not built with CMake')
         rules = _rules_ament_python(package, prefix, rosdistro, package_dir)
     else:
-        rules = _rules_cmake(package, prefix, rosdistro, build_type)
+        rules = _rules_cmake(package, prefix, rosdistro, build_type, cmake_args)
+    if compiler_flags:
+        flags = ' '.join(compiler_flags)
+        ours = 'export DEB_CXXFLAGS_MAINT_APPEND=-DNDEBUG\n'
+        if rules.count(ours) != 1:
+            raise manifest.PackagingError('the rules have no place for compiler flags')
+        rules = rules.replace(ours, '%s %s\nexport DEB_CFLAGS_MAINT_APPEND=%s\n' % (ours.rstrip('\n'), flags, flags))
     return {
         'control': _control(package, name, rosdistro, resolver, build_type),
         'rules': rules,
@@ -285,7 +310,7 @@ override_dh_auto_configure:
 \t$(ROS_SETUP) && dh_auto_configure -- \\
 \t\t-DCMAKE_INSTALL_PREFIX="@PREFIX@" \\@AMENT_PREFIX_PATH@
 \t\t-DCMAKE_PREFIX_PATH="@PREFIX@" \\
-\t\t$(BUILD_TESTING_ARG)
+\t\t$(BUILD_TESTING_ARG)@CMAKE_ARGS@
 
 override_dh_auto_build:
 \t$(ROS_SETUP) && dh_auto_build
@@ -320,7 +345,7 @@ _COLLECT_AMENT_RESULTS = '''
 \t\tdone; fi'''
 
 
-def _rules_cmake(package, prefix, rosdistro, build_type):
+def _rules_cmake(package, prefix, rosdistro, build_type, cmake_args=()):
     if build_type == 'ament_cmake':
         values = (
             ('@AMENT_PREFIX_PATH@', '\n\t\t-DAMENT_PREFIX_PATH="@PREFIX@" \\'),
@@ -337,6 +362,9 @@ def _rules_cmake(package, prefix, rosdistro, build_type):
             ('@EXTRA_LIB@', 'lib/${DEB_HOST_MULTIARCH}'),
         )
     text = _RULES_HEADER + _RULES_CMAKE
+    # Last, so that they win over what every package gets, and over what
+    # debhelper itself passes.
+    text = text.replace('@CMAKE_ARGS@', ''.join(' \\\n\t\t' + argument for argument in cmake_args))
     for marker, value in values + (('@PREFIX@', prefix),
                                    ('@ROSDISTRO@', rosdistro),
                                    ('@PACKAGE@', manifest.debian_name(package.name, rosdistro))):
